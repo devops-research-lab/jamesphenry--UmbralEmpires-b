@@ -1,38 +1,25 @@
 name: Ctrl+T for Truth
-
-on:
-  push:
-    branches:
-      - main
-
 jobs:
   build-test-readme:
     runs-on: ubuntu-latest
-
     permissions:
       checks: write
       contents: write
-
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
-
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: '9.0.x'
-
+        dotnet-version: 9.0.x
     - name: Restore dependencies
       run: dotnet restore
-
     - name: Build
       run: dotnet build --no-restore --configuration Release
-
     - name: Run Tests
       id: tests
       run: dotnet test --no-build --configuration Release --verbosity normal --logger "trx;LogFileName=test-results.trx"
       continue-on-error: true
-
     - name: Generate Test Report Summary (UI)
       uses: dorny/test-reporter@v1
       if: always()
@@ -41,129 +28,16 @@ jobs:
         path: '**/test-results.trx'
         reporter: dotnet-trx
         fail-on-error: 'false'
-
     - name: Parse Test Results and Update README with Detailed Report
       if: steps.tests.outcome == 'success' || steps.tests.outcome == 'failure'
       shell: pwsh
-      run: |
-        $trxFiles = Get-ChildItem -Path . -Recurse -Filter "test-results.trx" | Select-Object -First 1
-        if ($null -eq $trxFiles) {
-          Write-Error "Test results file (test-results.trx) not found."
-          exit 1
-        }
-
-        [xml]$trx = Get-Content $trxFiles.FullName
-        $summary = $trx.TestRun.ResultSummary
-        $counters = $summary.Counters
-
-        $total = [int]$counters.total
-        $passed = [int]$counters.passed
-        $failed = [int]$counters.failed
-        $skipped = [int]($counters.skipped ?? 0)
-
-        $outcome = if ($failed -gt 0) { "Failed" } elseif ($passed -eq $total) { "Passed" } else { "Mixed" }
-
-        $results = $trx.TestRun.Results.UnitTestResult
-        if ($null -ne $results -and $results.GetType().Name -ne 'Object[]') { $results = @($results) }
-
-        $detailedReport += "`n## Details`n"
-
-        if ($null -ne $results) {
-          $grouped = $results | Group-Object {
-            ($_?.testName -split '\.')[-2..-1] -join '.'
-          }
-
-          foreach ($group in $grouped | Sort-Object Name) {
-            $groupName = $group.Name
-            $nsParts = $groupName -split '\.'
-            $className = $nsParts[-1]
-            $filename = "$className.cs"
-
-            $githubRepoUrl = "https://github.com/${{ github.repository }}"
-            $fileMatch = Get-ChildItem -Recurse -File -Filter $filename | Select-Object -First 1
-            $fileUrl = if ($fileMatch) {
-              "$githubRepoUrl/blob/main/$($fileMatch.FullName -replace '\\','/' -replace '^.*?/', '')"
-            } else {
-              "#"
-            }
-
-            $testGroup = $group.Group
-            $count = $testGroup.Count
-            $countPassed = ($testGroup | Where-Object { $_.outcome -eq "Passed" }).Count
-            $countFailed = ($testGroup | Where-Object { $_.outcome -eq "Failed" }).Count
-            $countSkipped = ($testGroup | Where-Object { $_.outcome -eq "NotExecuted" }).Count
-
-            $detailedReport += "`n### [$groupName]($fileUrl)`n"
-            $detailedReport += "**Total: $count | ✅ Passed: $countPassed | ❌ Failed: $countFailed | ⏭ Skipped: $countSkipped**`n"
-            $detailedReport += "<details><summary>Click to expand test details</summary>`n`n"
-
-            $detailedReport += "| Test Name | Outcome | Duration (ms) | Error Message |`n"
-            $detailedReport += "|-----------|---------|---------------|----------------|`n"
-
-            foreach ($result in $testGroup) {
-              $shortName = ($result.testName -split '\.')[-1]
-              $testOutcome = $result.outcome
-              $durationMs = 0
-              try { $durationMs = [math]::Round(($result.duration | ConvertTo-TimeSpan).TotalMilliseconds) } catch {}
-              $errorMessage = "-"
-              if ($result.Output.ErrorInfo) {
-                $errorMessage = ($result.Output.ErrorInfo.Message | Out-String).Trim() `
-                  -replace '\|','\|' `
-                  -replace "`n","<br>" `
-                  -replace "`r",""
-              }
-              $detailedReport += "| $($shortName -replace '\|','\|') | $testOutcome | $durationMs | $errorMessage |`n"
-            }
-
-            $detailedReport += "`n</details>`n"
-          }
-        } else {
-          $detailedReport += "`n(No test results found)`n"
-        }
-
-        $readmeFile = "README.md"
-        $startMarker = "<!-- TEST-RESULTS-START -->"
-        $endMarker = "<!-- TEST-RESULTS-END -->"
-
-        try {
-          $readmeContent = Get-Content $readmeFile -Raw
-        } catch {
-          Write-Error "Error reading README file '$readmeFile': $_"
-          exit 1
-        }
-
-        $startIndex = $readmeContent.IndexOf($startMarker)
-        $endIndex = $readmeContent.IndexOf($endMarker)
-
-        if ($startIndex -eq -1 -or $endIndex -eq -1 -or $startIndex -ge $endIndex) {
-          Write-Error "Start ('$startMarker') / End ('$endMarker') markers not found or invalid in $readmeFile."
-          exit 1
-        }
-
-        $startContent = $readmeContent.Substring(0, $startIndex + $startMarker.Length)
-        $endContent = $readmeContent.Substring($endIndex)
-        $finalContent = $startContent + "`n" + $detailedReport + "`n" + $endContent
-
-        try {
-          Set-Content -Path $readmeFile -Value $finalContent -NoNewline -Encoding UTF8
-          Write-Host "$readmeFile updated successfully with detailed report."
-        } catch {
-          Write-Error "Error writing updated content to '$readmeFile': $_"
-          exit 1
-        }
-
+      run: "$trxFiles = Get-ChildItem -Path . -Recurse -Filter \"test-results.trx\" | Select-Object -First 1\nif ($null -eq $trxFiles) {\n  Write-Error \"Test results file (test-results.trx) not found.\"\n  exit 1\n}\n\n[xml]$trx = Get-Content $trxFiles.FullName\n$summary = $trx.TestRun.ResultSummary\n$counters = $summary.Counters\n\n$total = [int]$counters.total\n$passed = [int]$counters.passed\n$failed = [int]$counters.failed\n$skipped = [int]($counters.skipped ?? 0)\n\n$outcome = if ($failed -gt 0) { \"Failed\" } elseif ($passed -eq $total) { \"Passed\" } else { \"Mixed\" }\n\n$results = $trx.TestRun.Results.UnitTestResult\nif ($null -ne $results -and $results.GetType().Name -ne 'Object[]') { $results = @($results) }\n\n$detailedReport += \"`n## Details`n\"\n\nif ($null -ne $results) {\n  $grouped = $results | Group-Object {\n    ($_?.testName -split '\\.')[-2..-1] -join '.'\n  }\n\n  foreach ($group in $grouped | Sort-Object Name) {\n    $groupName = $group.Name\n    $nsParts = $groupName -split '\\.'\n    $className = $nsParts[-1]\n    $filename = \"$className.cs\"\n\n    $githubRepoUrl = \"https://github.com/${{ github.repository }}\"\n    $fileMatch = Get-ChildItem -Recurse -File -Filter $filename | Select-Object -First 1\n    $fileUrl = if ($fileMatch) {\n      \"$githubRepoUrl/blob/main/$($fileMatch.FullName -replace '\\\\','/' -replace '^.*?/', '')\"\n    } else {\n      \"#\"\n    }\n\n    $testGroup = $group.Group\n    $count = $testGroup.Count\n    $countPassed = ($testGroup | Where-Object { $_.outcome -eq \"Passed\" }).Count\n    $countFailed = ($testGroup | Where-Object { $_.outcome -eq \"Failed\" }).Count\n    $countSkipped = ($testGroup | Where-Object { $_.outcome -eq \"NotExecuted\" }).Count\n\n    $detailedReport += \"`n### [$groupName]($fileUrl)`n\"\n    $detailedReport += \"**Total: $count | ✅ Passed: $countPassed | ❌ Failed: $countFailed | ⏭ Skipped: $countSkipped**`n\"\n    $detailedReport += \"<details><summary>Click to expand test details</summary>`n`n\"\n\n    $detailedReport += \"| Test Name | Outcome | Duration (ms) | Error Message |`n\"\n    $detailedReport += \"|-----------|---------|---------------|----------------|`n\"\n\n    foreach ($result in $testGroup) {\n      $shortName = ($result.testName -split '\\.')[-1]\n      $testOutcome = $result.outcome\n      $durationMs = 0\n      try { $durationMs = [math]::Round(($result.duration | ConvertTo-TimeSpan).TotalMilliseconds) } catch {}\n      $errorMessage = \"-\"\n      if ($result.Output.ErrorInfo) {\n        $errorMessage = ($result.Output.ErrorInfo.Message | Out-String).Trim() `\n          -replace '\\|','\\|' `\n          -replace \"`n\",\"<br>\" `\n          -replace \"`r\",\"\"\n      }\n      $detailedReport += \"| $($shortName -replace '\\|','\\|') | $testOutcome | $durationMs | $errorMessage |`n\"\n    }\n\n    $detailedReport += \"`n</details>`n\"\n  }\n} else {\n  $detailedReport += \"`n(No test results found)`n\"\n}\n\n$readmeFile = \"README.md\"\n$startMarker = \"<!-- TEST-RESULTS-START -->\"\n$endMarker = \"<!-- TEST-RESULTS-END -->\"\n\ntry {\n  $readmeContent = Get-Content $readmeFile -Raw\n} catch {\n  Write-Error \"Error reading README file '$readmeFile': $_\"\n  exit 1\n}\n\n$startIndex = $readmeContent.IndexOf($startMarker)\n$endIndex = $readmeContent.IndexOf($endMarker)\n\nif ($startIndex -eq -1 -or $endIndex -eq -1 -or $startIndex -ge $endIndex) {\n  Write-Error \"Start ('$startMarker') / End ('$endMarker') markers not found or invalid in $readmeFile.\"\n  exit 1\n}\n\n$startContent = $readmeContent.Substring(0, $startIndex + $startMarker.Length)\n$endContent = $readmeContent.Substring($endIndex)\n$finalContent = $startContent + \"`n\" + $detailedReport + \"`n\" + $endContent\n\ntry {\n  Set-Content -Path $readmeFile -Value $finalContent -NoNewline -Encoding UTF8\n  Write-Host \"$readmeFile updated successfully with detailed report.\"\n} catch {\n  Write-Error \"Error writing updated content to '$readmeFile': $_\"\n  exit 1\n}\n"
     - name: Commit and Push README changes
       if: success() && github.ref == 'refs/heads/main' && github.event_name == 'push'
       shell: bash
-      run: |
-        git config --local user.email "action@github.com"
-        git config --local user.name "GitHub Action Bot"
-        readme_file="README.md"
-        if git diff --quiet HEAD -- "$readme_file"; then
-          echo "No changes detected in $readme_file."
-          exit 0
-        fi
-        echo "Changes detected in $readme_file. Committing..."
-        git add "$readme_file"
-        git commit -m "docs: Update detailed test results report in README [skip ci]"
-        git push origin main
+      run: "git config --local user.email \"action@github.com\"\ngit config --local user.name \"GitHub Action Bot\"\nreadme_file=\"README.md\"\nif git diff --quiet HEAD -- \"$readme_file\"; then\n  echo \"No changes detected in $readme_file.\"\n  exit 0\nfi\necho \"Changes detected in $readme_file. Committing...\"\ngit add \"$readme_file\"\ngit commit -m \"docs: Update detailed test results report in README [skip ci]\"\ngit push origin main\n"
+'on':
+  push:
+    branches:
+    - main
+  workflow_dispatch: null
